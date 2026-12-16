@@ -44,6 +44,9 @@ public class ServiceTests
 
 		public readonly List<Headsets.Headset> Phones = new List<Headsets.Headset>();
 
+		// Та же клавиатура по проводу (канал C33E, устройство 0xFF); null — провод не подключён.
+		public volatile FakeG915? Wired;
+
 		public Rig(Action<LogiConfig>? edit = null, Action<FakeG915>? before = null)
 		{
 			Dir = Path.Combine(Path.GetTempPath(), "PulseBarTests", Guid.NewGuid().ToString("N"));
@@ -66,9 +69,14 @@ public class ServiceTests
 				OpenLinks = delegate
 				{
 					Interlocked.Increment(ref Opens);
-					return new List<HidppLink> { new HidppLink(Kb, 0xC541, receiver: true, "fake") };
+					List<HidppLink> links = new List<HidppLink> { new HidppLink(Kb, 0xC541, receiver: true, "fake") };
+					if (Wired is FakeG915 w)
+					{
+						links.Add(new HidppLink(w, 0xC33E, receiver: false, "wired"));
+					}
+					return links;
 				},
-				PresentPaths = () => new string[1] { "fake" },
+				PresentPaths = () => (Wired != null) ? new string[2] { "fake", "wired" } : new string[1] { "fake" },
 				GHubRunning = () => GHub,
 				FindMice = () => Mice.ToList(),
 				FindKeyboards = () => Keyboards.ToList(),
@@ -109,6 +117,34 @@ public class ServiceTests
 			{
 			}
 		}
+	}
+
+	// 16.12.2026: клавиатуру выбрали «Определить» через приёмник (logi:C541:01), потом подключили проводом — подсветка
+	// гасла: PulseBar ждал её на приёмнике, а проводная G915 первые доли секунды не отвечала и числилась спящей.
+	[TestMethod]
+	public void ChosenKeyboardOnACableIsStillControlled()
+	{
+		using Rig r = new Rig(delegate(LogiConfig c)
+		{
+			c.KeyboardDevice = "logi:C541:01";
+			c.Profiles[0].Keyboard.Color = "#00FF00";
+		});
+		Assert.AreEqual(new Rgb(0, 0xFF, 0), KeysColor(r.Kb), "lit over the receiver first");
+		r.Kb.Sleep();
+		r.Settle();
+		FakeG915 wired = new FakeG915(OnboardMemory.LoadBackup(Path.Combine(AppContext.BaseDirectory, "Data", "g915-onboard-backup.json")))
+		{
+			Index = 0xFF,
+			NotReady = 2
+		};
+		r.Wired = wired;
+		r.Svc.Detect();
+		for (int i = 0; i < 100 && wired.Frame.Count == 0; i++)
+		{
+			Thread.Sleep(50);
+			r.Svc.Flush();
+		}
+		Assert.AreEqual(new Rgb(0, 0xFF, 0), KeysColor(wired), "the same keyboard on the cable gets the profile");
 	}
 
 	private static Rgb KeysColor(FakeG915 kb)

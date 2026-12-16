@@ -13,6 +13,12 @@ internal sealed class FakeG915 : IHidppPort
 {
 	public const byte Slot = 1;
 
+	// Номер устройства в канале: слот приёмника или 0xFF — по проводу.
+	public byte Index = Slot;
+
+	// Сколько запросов функций (кроме ping) ещё отклонить: только что подключённая по проводу клавиатура не готова.
+	public int NotReady;
+
 	public const string Name = "G915 WIRELESS RGB MECHANICAL GAMING KEYBOARD";
 
 	// Индексы функций — как у настоящей G915 (logi-probe 31.10.2026).
@@ -177,9 +183,9 @@ internal sealed class FakeG915 : IHidppPort
 				}
 			}
 		}
-		byte[] r = new byte[20] { 0x11, Slot, index, 0x6F, c.R, c.G, c.B, 0x62, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+		byte[] r = new byte[20] { 0x11, Index, index, 0x6F, c.R, c.G, c.B, 0x62, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 		Received?.Invoke(r);
-		Received?.Invoke(new byte[20] { 0x11, Slot, index, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+		Received?.Invoke(new byte[20] { 0x11, Index, index, 0x7F, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
 	}
 
 	public void PressG(int n, int repeats = 1)
@@ -210,7 +216,7 @@ internal sealed class FakeG915 : IHidppPort
 	public void Sleep()
 	{
 		Online = false;
-		Received?.Invoke(new byte[7] { 0x10, Slot, 0x41, 0x04, 0x61, 0x6D, 0x40 });
+		Received?.Invoke(new byte[7] { 0x10, Index, 0x41, 0x04, 0x61, 0x6D, 0x40 });
 	}
 
 	public void Wake()
@@ -224,14 +230,14 @@ internal sealed class FakeG915 : IHidppPort
 			Frame.Clear();
 			Effects.Clear();
 		}
-		Received?.Invoke(new byte[7] { 0x10, Slot, 0x41, 0x04, 0x21, 0x6D, 0x40 });
+		Received?.Invoke(new byte[7] { 0x10, Index, 0x41, 0x04, 0x21, 0x6D, 0x40 });
 	}
 
 	private void Notify(ushort feature, byte fn, byte[] data)
 	{
 		byte[] r = new byte[20];
 		r[0] = 0x11;
-		r[1] = Slot;
+		r[1] = Index;
 		r[2] = (byte)(Array.IndexOf(FeatureIds, feature) + 1);
 		r[3] = (byte)(fn << 4);
 		data.CopyTo(r, 4);
@@ -298,13 +304,18 @@ internal sealed class FakeG915 : IHidppPort
 
 	private byte[]? Feature(byte[] q)
 	{
-		if (q[1] != Slot || !Online)
+		if (q[1] != Index || !Online)
 		{
 			return null;
 		}
 		byte index = q[2];
 		byte fn = (byte)(q[3] >> 4);
 		byte[] a = q[4..];
+		if (NotReady > 0 && !(index == 0 && fn == 1))
+		{
+			NotReady--;
+			return Error20(q, 8);
+		}
 		byte[] r = new byte[20];
 		r[0] = 0x11;
 		Array.Copy(q, 1, r, 1, 3);

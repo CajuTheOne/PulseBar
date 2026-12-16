@@ -394,6 +394,13 @@ internal sealed class LogiService : IDisposable
 				else
 				{
 					LogiDevice? d = LogiDevice.Open(link, 0xFF, "");
+					// Только что подключённая по проводу G915 первые доли секунды отвечает на ping, но не на запросы
+					// функций; без них она числилась бы спящей до следующего поиска (провод не шлёт событий связи).
+					for (int i = 0; i < 6 && d != null && d.Protocol >= 2 && d.Features.Count == 0; i++)
+					{
+						Thread.Sleep(500);
+						d.Refresh();
+					}
 					if (d != null)
 					{
 						devices.Add(d);
@@ -461,6 +468,21 @@ internal sealed class LogiService : IDisposable
 		LogiDevice? chosen = devices.FirstOrDefault((LogiDevice d) => Id(d) == want);
 		if (chosen != null)
 		{
+			// Через приёмник и по проводу одна и та же клавиатура — разные устройства HID++ (logi:C541:01 и
+			// logi:C33E:FF). Выбранная не на связи, а на связи клавиатура с тем же именем — это она, подключённая иначе.
+			if (chosen.Features.Count == 0)
+			{
+				string name;
+				lock (_lock)
+				{
+					name = Known.TryGetValue(want, out KnownDevice? k) ? k.Name : chosen.Name;
+				}
+				LogiDevice? same = devices.FirstOrDefault((LogiDevice d) => d != chosen && d.Features.Count > 0 && d.IsKeyboard && d.Has(LogiDevice.OnboardProfiles) && string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase));
+				if (same != null)
+				{
+					return same;
+				}
+			}
 			return (chosen.IsKeyboard && chosen.Has(LogiDevice.OnboardProfiles)) ? chosen : null;
 		}
 		if (want.StartsWith("hid:", StringComparison.Ordinal))
